@@ -81,22 +81,31 @@ pub fn discover_gpus() -> Vec<GpuInfo> {
     gpus
 }
 
-/// Find the first dGPU PCI slot
-fn find_dgpu_path() -> Option<std::path::PathBuf> {
-    let gpus = discover_gpus();
-    gpus.into_iter()
+/// Find the first dGPU PCI slot from an already-scanned list
+fn find_dgpu_path_from(gpus: &[GpuInfo]) -> Option<std::path::PathBuf> {
+    gpus.iter()
         .find(|g| g.gpu_type == "dgpu")
         .map(|g| Path::new("/sys/bus/pci/devices").join(&g.pci_slot))
 }
 
-/// Check if dGPU runtime PM is set to "auto" (power saving enabled)
-pub fn get_dgpu_runtime_pm() -> bool {
-    if let Some(dgpu_path) = find_dgpu_path() {
+/// Find the first dGPU PCI slot (scans PCI bus)
+fn find_dgpu_path() -> Option<std::path::PathBuf> {
+    find_dgpu_path_from(&discover_gpus())
+}
+
+/// Check if dGPU runtime PM is set to "auto", using a pre-scanned GPU list
+pub fn get_dgpu_runtime_pm_from(gpus: &[GpuInfo]) -> bool {
+    if let Some(dgpu_path) = find_dgpu_path_from(gpus) {
         let control = read_sysfs_trimmed(&dgpu_path.join("power/control"));
         matches!(control.as_deref(), Some("auto"))
     } else {
         false
     }
+}
+
+/// Check if dGPU runtime PM is set to "auto" (power saving enabled)
+pub fn get_dgpu_runtime_pm() -> bool {
+    get_dgpu_runtime_pm_from(&discover_gpus())
 }
 
 /// Set dGPU runtime PM: true = "auto" (allow suspend), false = "on" (always active)
@@ -120,13 +129,16 @@ pub fn set_dgpu_runtime_pm(enabled: bool) -> bool {
     }
 }
 
-/// Check if envycontrol is installed
+/// Check if envycontrol is installed (cached — binary presence won't change at runtime)
 pub fn envycontrol_available() -> bool {
-    Command::new("which")
-        .arg("envycontrol")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        Command::new("which")
+            .arg("envycontrol")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    })
 }
 
 /// Query current envycontrol GPU mode

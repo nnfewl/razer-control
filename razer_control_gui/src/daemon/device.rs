@@ -200,6 +200,7 @@ impl DeviceManager {
             if let Ok(id) = proxy_idle.add_user_active_watch() {
                 println!("active handler {:?}", id);
                 self.active_id = id;
+                self.add_active = false;
             }
         }
     }

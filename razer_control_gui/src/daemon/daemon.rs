@@ -217,15 +217,22 @@ fn start_screensaver_monitor_task() -> JoinHandle<()> {
             true
         });
 
-        loop { 
-            if let Ok(res) = dbus_session.process(time::Duration::from_millis(1000)) {
-                if res {
+        loop {
+            match dbus_session.process(time::Duration::from_millis(1000)) {
+                Ok(true) => {
                     if let Ok(mut d) = DEV_MANAGER.lock() {
                         d.add_active_watch(&proxy_idle);
+                        d.add_idle_watch(&proxy_idle);
                     }
                 }
-                if let Ok(mut d) = DEV_MANAGER.lock() {
-                    d.add_idle_watch(&proxy_idle);
+                Ok(false) => {
+                    if let Ok(mut d) = DEV_MANAGER.lock() {
+                        d.add_idle_watch(&proxy_idle);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Screensaver monitor D-Bus error: {e}");
+                    thread::sleep(time::Duration::from_millis(1000));
                 }
             }
         }
@@ -363,7 +370,7 @@ pub fn process_client_request(cmd: comms::DaemonCommand) -> Option<comms::Daemon
     match &cmd {
         comms::DaemonCommand::GetGpuStatus => {
             let gpus = gpu::discover_gpus();
-            let dgpu_rpm = gpu::get_dgpu_runtime_pm();
+            let dgpu_rpm = gpu::get_dgpu_runtime_pm_from(&gpus);
             let ec_available = gpu::envycontrol_available();
             let ec_mode = if ec_available {
                 gpu::get_envycontrol_mode()
