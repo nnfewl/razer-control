@@ -173,8 +173,8 @@ fn start_screensaver_monitor_task() -> JoinHandle<()> {
                 return;
             }
         };
-        let  proxy = dbus_session.with_proxy("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", time::Duration::from_millis(5000));
-        let _id = proxy.match_signal(|h: dbus_mutter_displayconfig::OrgFreedesktopDBusPropertiesPropertiesChanged, _: &Connection, _: &Message| {
+        let proxy_display = dbus_session.with_proxy("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", time::Duration::from_millis(5000));
+        let _token_display = proxy_display.match_signal(|h: dbus_mutter_displayconfig::OrgFreedesktopDBusPropertiesPropertiesChanged, _: &Connection, _: &Message| {
             let online: Option<&i32> = arg::prop_cast(&h.changed_properties, "PowerSaveMode");
             if let Some(online) = online {
                 if *online == 3 {
@@ -187,12 +187,11 @@ fn start_screensaver_monitor_task() -> JoinHandle<()> {
                         d.restore_light();
                     }
                 }
-
-            } 
+            }
             true
         });
-        let  proxy_idle = dbus_session.with_proxy("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core", time::Duration::from_millis(5000));
-        let _id = proxy_idle.match_signal(|h: dbus_mutter_idlemonitor::OrgGnomeMutterIdleMonitorWatchFired, _: &Connection, _: &Message| {
+        let proxy_idle = dbus_session.with_proxy("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core", time::Duration::from_millis(5000));
+        let _token_idle = proxy_idle.match_signal(|h: dbus_mutter_idlemonitor::OrgGnomeMutterIdleMonitorWatchFired, _: &Connection, _: &Message| {
             if let Ok(mut d) = DEV_MANAGER.lock() {
                 if d.idle_id == h.id {
                     println!("idle trigger {:?}", h.id);
@@ -204,8 +203,8 @@ fn start_screensaver_monitor_task() -> JoinHandle<()> {
             }
             true
         });
-        let proxy = dbus_session.with_proxy("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", time::Duration::from_millis(5000));
-        let _id = proxy.match_signal(|h: screensaver::OrgFreedesktopScreenSaverActiveChanged, _: &Connection, _: &Message| {
+        let proxy_screensaver = dbus_session.with_proxy("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", time::Duration::from_millis(5000));
+        let _token_screensaver = proxy_screensaver.match_signal(|h: screensaver::OrgFreedesktopScreenSaverActiveChanged, _: &Connection, _: &Message| {
             println!("ActiveChanged {:?}", h.arg0);
             if let Ok(mut d) = DEV_MANAGER.lock() {
                 if h.arg0 {
@@ -218,6 +217,7 @@ fn start_screensaver_monitor_task() -> JoinHandle<()> {
         });
 
         loop {
+            let loop_start = std::time::Instant::now();
             match dbus_session.process(time::Duration::from_millis(1000)) {
                 Ok(true) => {
                     if let Ok(mut d) = DEV_MANAGER.lock() {
@@ -232,11 +232,16 @@ fn start_screensaver_monitor_task() -> JoinHandle<()> {
                 }
                 Err(e) => {
                     eprintln!("Screensaver monitor D-Bus error: {e}");
-                    thread::sleep(time::Duration::from_millis(1000));
+                    thread::sleep(time::Duration::from_secs(1));
                 }
             }
+            // dbus process() can return instantly when messages are queued,
+            // bypassing its timeout — cap at 10 Hz to prevent CPU spin
+            let elapsed = loop_start.elapsed();
+            if elapsed < time::Duration::from_millis(100) {
+                thread::sleep(time::Duration::from_millis(100) - elapsed);
+            }
         }
-
     })
 }
 
@@ -250,7 +255,7 @@ fn start_battery_monitor_task() -> JoinHandle<()> {
             }
         };
         let proxy_ac = dbus_system.with_proxy("org.freedesktop.UPower", "/org/freedesktop/UPower/devices/line_power_AC0", time::Duration::from_millis(5000));
-        let _id = proxy_ac.match_signal(|h: battery::OrgFreedesktopDBusPropertiesPropertiesChanged, _: &Connection, _: &Message| {
+        let _token_ac = proxy_ac.match_signal(|h: battery::OrgFreedesktopDBusPropertiesPropertiesChanged, _: &Connection, _: &Message| {
             let online: Option<&bool> = arg::prop_cast(&h.changed_properties, "Online");
             if let Some(online) = online {
                 println!("Online AC0: {:?}", online);
@@ -262,11 +267,7 @@ fn start_battery_monitor_task() -> JoinHandle<()> {
         });
 
         let proxy_battery = dbus_system.with_proxy("org.freedesktop.UPower", "/org/freedesktop/UPower/devices/battery_BAT0", time::Duration::from_millis(5000));
-        // use battery::OrgFreedesktopUPowerDevice;
-        // if let Ok(perc) = proxy_battery.percentage() {
-            // println!("battery percentage: {:.1}", perc);
-        // }
-        let _id = proxy_battery.match_signal(|h: battery::OrgFreedesktopDBusPropertiesPropertiesChanged, _: &Connection, _: &Message| {
+        let _token_battery = proxy_battery.match_signal(|h: battery::OrgFreedesktopDBusPropertiesPropertiesChanged, _: &Connection, _: &Message| {
             let perc: Option<&f64> = arg::prop_cast(&h.changed_properties, "Percentage");
             if let Some(perc) = perc {
                 println!("battery percentage: {:.1}", perc);
@@ -275,7 +276,7 @@ fn start_battery_monitor_task() -> JoinHandle<()> {
         });
 
         let proxy_login = dbus_system.with_proxy("org.freedesktop.login1", "/org/freedesktop/login1", time::Duration::from_millis(5000));
-        let _id = proxy_login.match_signal(|h: login1::OrgFreedesktopLogin1ManagerPrepareForSleep, _: &Connection, _: &Message| {
+        let _token_login = proxy_login.match_signal(|h: login1::OrgFreedesktopLogin1ManagerPrepareForSleep, _: &Connection, _: &Message| {
             println!("PrepareForSleep {:?}", h.start);
             if let Ok(mut d) = DEV_MANAGER.lock() {
                 d.set_ac_state_get();
@@ -283,9 +284,8 @@ fn start_battery_monitor_task() -> JoinHandle<()> {
                     d.light_off();
                 } else {
                     d.restore_light();
-                    
-                    // The system just woke up. UPower can sometimes be slow to update its internal AC state
-                    // and fire DBus signals. So we wait a few seconds and forcefully check again.
+
+                    // UPower can be slow to update AC state after wake
                     thread::spawn(|| {
                         thread::sleep(time::Duration::from_secs(3));
                         if let Ok(mut dev) = DEV_MANAGER.lock() {
@@ -297,10 +297,14 @@ fn start_battery_monitor_task() -> JoinHandle<()> {
             }
             true
         });
-        // use login1::OrgFreedesktopLogin1ManagerPrepareForSleep;
         loop {
+            let loop_start = std::time::Instant::now();
             if let Err(e) = dbus_system.process(time::Duration::from_millis(1000)) {
                 eprintln!("Battery monitor D-Bus error: {}", e);
+            }
+            let elapsed = loop_start.elapsed();
+            if elapsed < time::Duration::from_millis(100) {
+                thread::sleep(time::Duration::from_millis(100) - elapsed);
             }
         }
     })
