@@ -10,7 +10,7 @@ env:
   CARGO_TERM_COLOR: always
   # Must match razer_control_gui/Cargo.toml and packaging/fedora/razercontrol.spec —
   # bump all three together when cutting a release
-  APP_VERSION: "0.3.0-rc7"
+  APP_VERSION: "0.3.0-rc8"
 
 jobs:
   # Fail the whole release if the version drifted between its three sources.
@@ -304,9 +304,10 @@ jobs:
           cp razer_control_gui/data/udev/99-hidraw-permissions.rules pkg/etc/udev/rules.d/
 
           cat > pkg/.PKGINFO << EOF
-          pkgname = razer-control
+          pkgname = razer-control-bin
           pkgver = ${PKGVER}-1
           pkgdesc = Razer laptop control for Linux
+          size = $(du -sb pkg/usr pkg/etc | awk '{sum += $1} END {print sum}')
           url = https://github.com/nnfewl/razer-control-revived
           builddate = $(date +%s)
           packager = GitHub Actions
@@ -317,10 +318,13 @@ jobs:
           depend = gtk4
           depend = libadwaita
           depend = libusb
+          provides = razer-control
+          conflict = razer-control
           EOF
           sed -i 's/^          //' pkg/.PKGINFO
 
-          cd pkg && bsdtar -czf "../razer-control-${APP_VERSION}-1-x86_64.pkg.tar.zst" .
+          cp packaging/arch/razer-control-bin.install pkg/.INSTALL
+          cd pkg && bsdtar --zstd --uid 0 --gid 0 -cf "../razer-control-bin-${PKGVER}-1-x86_64.pkg.tar.zst" .PKGINFO .INSTALL usr etc
 
       - name: Upload .pkg.tar.zst
         uses: actions/upload-artifact@v7

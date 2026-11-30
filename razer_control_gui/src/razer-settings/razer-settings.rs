@@ -4,7 +4,7 @@ use gtk::prelude::*;
 use adw::prelude::*;
 use std::fs;
 use std::rc::Rc;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ mod error_handling;
 mod widgets;
 mod util;
 mod tray;
+mod autostart;
 
 use service::SupportedDevice;
 use error_handling::*;
@@ -846,15 +847,25 @@ fn main() {
 
     let app = adw::Application::builder()
         .application_id("com.encomjp.razer-settings")
-        .flags(gtk::gio::ApplicationFlags::empty())
+        .flags(gtk::gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
 
-    // Keep the app alive even when the window is hidden (close-to-tray)
-    let _hold_guard = app.hold();
+    app.add_main_option("background", glib::Char::from(0), glib::OptionFlags::NONE,
+        glib::OptionArg::None, "Start in the system tray", None);
+    app.connect_command_line(|app, command_line| {
+        if !command_line.options_dict().contains("background") {
+            app.activate();
+        }
+        0
+    });
+
+    // Hold only the primary instance so secondary launches can exit normally.
+    let hold_guard = RefCell::new(None);
 
     // Spawn tray only on primary instance (inside connect_startup)
     let tray_state = Arc::clone(&shared_state);
-    app.connect_startup(move |_| {
+    app.connect_startup(move |app| {
+        *hold_guard.borrow_mut() = Some(app.hold());
         adw::init().ok();
 
         let style_manager = adw::StyleManager::default();
@@ -1840,6 +1851,32 @@ fn gpu_mode_description(index: u32) -> &'static str {
 
 fn make_about_page(device: SupportedDevice) -> SettingsPage {
     let page = SettingsPage::new();
+
+    let startup_section = page.add_section(Some("Startup"));
+    let startup_state = autostart::is_enabled();
+    let startup = make_switch_row(
+        "Start at Login",
+        "Start Razer Control in the system tray without opening the window",
+        startup_state.as_ref().copied().unwrap_or(false),
+    );
+    if let Err(error) = startup_state {
+        startup.set_subtitle(&format!("Could not read login setting: {error}"));
+        startup.set_sensitive(false);
+    }
+    let reverting_startup = Rc::new(Cell::new(false));
+    startup.connect_active_notify(move |row| {
+        if reverting_startup.get() { return; }
+        let enabled = row.is_active();
+        if let Err(error) = autostart::set_enabled(enabled) {
+            reverting_startup.set(true);
+            row.set_active(!enabled);
+            reverting_startup.set(false);
+            if let Some(app) = gtk::gio::Application::default().and_downcast::<adw::Application>() {
+                show_error_dialog(&app, &format!("Could not change the login setting: {error}"));
+            }
+        }
+    });
+    startup_section.add_row(&startup);
 
     // Application Info Section
     let section = page.add_section(Some("Application"));

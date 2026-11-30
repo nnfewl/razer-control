@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0-rc8
+
+- Add an option to start Razer Control in the system tray at login.
+- Make the release Arch package upgrade the existing `razer-control-bin` package.
+
 ## 0.3.0-rc1 (2026-03-27)
 
 ### Bug Fixes

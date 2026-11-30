@@ -72,6 +72,8 @@ Launch from your app menu ("Razer Settings") or:
 razer-settings
 ```
 
+To start Razer Control in the system tray when you log in, enable **Start at Login** on the **About** page. The window stays closed until you open it from the tray or launch the app normally.
+
 ### CLI
 
 ```bash
